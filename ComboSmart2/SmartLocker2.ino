@@ -160,7 +160,7 @@ void setup()
   isLocked = true;
   current = lockerIdle;
 
-  digitalWrit\e(ledPin, LOW);
+  digitalWrite(ledPin, LOW);
 
   // Start servo in locked position
   lockServo();
@@ -379,7 +379,7 @@ void loop()
           {
             if (enteredPass.length() > 0)
             {
-              Serial.println("Saving new password...");
+              Serial.println("Saving new password.");
 
               if (savePassword())
               {
@@ -416,10 +416,18 @@ void loop()
         {
           enteredPass = "";
 
-          if (!isLocked && passwordInitialized)
+          if (changingPassword)
+          {
+            changingPassword = false;
+
+            lastActTime = timerCount;
+
+            Serial.println("Password change cancelled.");
+            Serial.println("Locker remains unlocked.");
+          }
+          else if (!isLocked && passwordInitialized)
           {
             changingPassword = true;
-            enteredPass = "";
 
             lastActTime = timerCount;
 
@@ -427,6 +435,7 @@ void loop()
             Serial.println("===== CHANGE PASSWORD =====");
             Serial.println("Enter your new password.");
             Serial.println("Press # to save.");
+            Serial.println("Press * again to cancel.");
           }
           else
           {
