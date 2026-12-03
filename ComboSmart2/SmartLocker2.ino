@@ -489,7 +489,6 @@ void loop()
 
     digitalWrite(ledPin, HIGH);
 
-    setupServo();
     unlockServo();
 
     Serial.println("SYSTEM UNLOCKED");
@@ -510,7 +509,6 @@ void loop()
 
     digitalWrite(ledPin, LOW);
 
-    setupServo();
     lockServo();
 
     enteredPass = "";
@@ -529,7 +527,6 @@ void loop()
 
     digitalWrite(ledPin, LOW);
 
-    setupServo();
     lockServo();
 
     if (timerCount - lastErrorTime >= errorDelay)
