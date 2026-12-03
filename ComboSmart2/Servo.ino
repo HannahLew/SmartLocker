@@ -1,28 +1,73 @@
+
 const int servoSensorPin = A1;
+const int servoPin = 9;
 
 const uint16_t LOCKED = 1700;
 const uint16_t UNLOCKED = 3500;
 
-// Current detection settings
-const int SPIKE_START = 180;
-const int NORMAL_LEVEL = 10;
-const unsigned long HOLD_TIME = 10;
+// Blockage settings
+const int SPIKE_START = 100;
+const unsigned long HOLD_TIME = 300;
+
+// Timing settings
+const unsigned long MOVE_WINDOW = 2000;
+const unsigned long RETRY_DELAY = 3000;
 
 // Servo position tracking
 uint16_t currentPosition = LOCKED;
 uint16_t previousPosition = LOCKED;
+uint16_t requestedPosition = LOCKED;
 
-// Blockage detection variables
+// Blockage detection
 bool watchingSpike = false;
-int spikePeak = 0;
-unsigned long highStart = 0;
 bool blockageDetected = false;
+unsigned long highStart = 0;
+
+// Movement tracking
+bool movementActive = false;
+bool retryPending = false;
+
+unsigned long moveStart = 0;
+unsigned long retryAt = 0;
+
+
+// Reset blockage detection
+void resetDetection()
+{
+  watchingSpike = false;
+  blockageDetected = false;
+  highStart = 0;
+}
+
+
+// Start moving the servo
+void startServoMove(uint16_t position)
+{
+  previousPosition = currentPosition;
+
+  OCR1A = position;
+  currentPosition = position;
+
+  movementActive = true;
+  moveStart = millis();
+
+  resetDetection();
+
+  if (position == LOCKED)
+  {
+    Serial.println("Moving to LOCKED");
+  }
+  else
+  {
+    Serial.println("Moving to UNLOCKED");
+  }
+}
 
 
 // Set up Timer1 for servo PWM
 void setupServo()
 {
-  pinMode(9, OUTPUT);
+  pinMode(servoPin, OUTPUT);
   pinMode(servoSensorPin, INPUT);
 
   // Clear Timer1 registers
@@ -43,7 +88,7 @@ void setupServo()
   // Prescaler = 8
   TCCR1B |= (1 << CS11);
 
-// Keep the current servo position when restarting PWM
+  // Keep current servo position
   OCR1A = currentPosition;
 }
 
@@ -51,80 +96,80 @@ void setupServo()
 // Move servo to locked position
 void lockServo()
 {
-  // Remember current position before moving
-  previousPosition = currentPosition;
+  // Only start a new movement if the target changed
+  if (requestedPosition != LOCKED)
+  {
+    requestedPosition = LOCKED;
+    retryPending = false;
 
-  OCR1A = LOCKED;
-  currentPosition = LOCKED;
-
-  // Reset blockage detection
-  watchingSpike = false;
-  blockageDetected = false;
-  highStart = 0;
-  spikePeak = 0;
+    if (currentPosition != LOCKED)
+    {
+      startServoMove(LOCKED);
+    }
+  }
 }
 
 
 // Move servo to unlocked position
 void unlockServo()
 {
-  // Remember current position before moving
-  previousPosition = currentPosition;
+  // Only start a new movement if the target changed
+  if (requestedPosition != UNLOCKED)
+  {
+    requestedPosition = UNLOCKED;
+    retryPending = false;
 
-  OCR1A = UNLOCKED;
-  currentPosition = UNLOCKED;
-
-  // Reset blockage detection
-  watchingSpike = false;
-  blockageDetected = false;
-  highStart = 0;
-  spikePeak = 0;
+    if (currentPosition != UNLOCKED)
+    {
+      startServoMove(UNLOCKED);
+    }
+  }
 }
 
 
 // Check servo current for blockage
 void checkServoBlockage()
 {
+  unsigned long currentTime = millis();
+
+  // Retry the movement after waiting
+  if (retryPending && currentTime >= retryAt)
+  {
+    retryPending = false;
+
+    Serial.println("Retrying servo movement");
+
+    startServoMove(requestedPosition);
+  }
+
+  // Only monitor while the servo is moving
+  if (!movementActive)
+  {
+    return;
+  }
+
   int sensorValue = analogRead(servoSensorPin);
 
   // Start watching when current rises
-  if (!watchingSpike && sensorValue >= SPIKE_START)
+  if (sensorValue >= SPIKE_START)
   {
-    watchingSpike = true;
-    spikePeak = sensorValue;
-    highStart = millis();
-  }
-
-
-  // While the current spike is happening
-  if (watchingSpike)
-  {
-    // Keep track of the highest current
-    if (sensorValue > spikePeak)
+    if (!watchingSpike)
     {
-      spikePeak = sensorValue;
+      watchingSpike = true;
+      highStart = currentTime;
     }
 
-    // Current is still elevated
-    if (sensorValue >= SPIKE_START)
+    // Check how long the reading stays high
+    if (currentTime - highStart >= HOLD_TIME)
     {
-      // If current stays high long enough, blockage is detected
-      if (millis() - highStart >= HOLD_TIME)
-      {
-        blockageDetected = true;
-      }
-    }
-
-
-    // Current returned to normal
-    if (sensorValue <= NORMAL_LEVEL)
-    {
-      watchingSpike = false;
-      highStart = 0;
-      spikePeak = 0;
+      blockageDetected = true;
     }
   }
-
+  else
+  {
+    watchingSpike = false;
+    highStart = 0;
+  }
 
   // Return servo if blockage was detected
   if (blockageDetected)
@@ -135,10 +180,27 @@ void checkServoBlockage()
     OCR1A = previousPosition;
     currentPosition = previousPosition;
 
-    // Reset detection
-    blockageDetected = false;
-    watchingSpike = false;
-    highStart = 0;
-    spikePeak = 0;
+    movementActive = false;
+
+    resetDetection();
+
+    // Schedule another attempt
+    retryPending = true;
+    retryAt = currentTime + RETRY_DELAY;
+
+    Serial.println("Returning to previous position");
+    Serial.println("Retrying in 3 seconds");
+
+    return;
+  }
+
+  // Stop monitoring after the movement window
+  if (currentTime - moveStart >= MOVE_WINDOW)
+  {
+    movementActive = false;
+
+    resetDetection();
+
+    Serial.println("Servo movement complete");
   }
 }
