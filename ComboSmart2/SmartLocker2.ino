@@ -33,7 +33,7 @@ unsigned long lastActTime = 0;
 unsigned long lastErrorTime = 0;
 unsigned long lastKeyTime = 0;
 
-const unsigned long inactTimeout = 10000;
+const unsigned long inactTimeout = 10000; // 10 sec
 const unsigned long keyDelay = 300;
 const unsigned long errorDelay = 2000;
 
@@ -73,10 +73,12 @@ ISR(INT0_vect)
 // Set up wake-up interrupts
 void setupWakeInterrupts()
 {
+  // Enable pin-change interrupt for A0 (PCINT8)
   PCMSK1 |= (1 << PCINT8);
   PCIFR |= (1 << PCIF1);
   PCICR |= (1 << PCIE1);
 
+  // Configure D2 (INT0) to trigger on falling edge
   EICRA = (EICRA & ~((1 << ISC01) | (1 << ISC00))) |
           (1 << ISC01);
 
@@ -88,11 +90,12 @@ void setupWakeInterrupts()
 // Enter Power-down sleep
 void enterPowerDown()
 {
+   // Only sleep while locked and idle
   if (!isLocked || current != lockerIdle)
   {
     return;
   }
-
+  // Check whether a keypad key is already pressed
   sensorValue = analogRead(sensorPin);
 
   if (sensorValue >= 280 && sensorValue <= 820)
@@ -100,13 +103,17 @@ void enterPowerDown()
     return;
   }
 
+  // Disable ADC to reduce power
   ADCSRA &= ~(1 << ADEN);
 
+  // Clear pending interrupt flags
   PCIFR |= (1 << PCIF1);
   EIFR |= (1 << INTF0);
 
+  // Select Power-down mode and enable sleep
   SMCR = (1 << SM1) | (1 << SE);
 
+  // Enable interrupts and enter sleep
   __asm__ __volatile__(
     "sei" "\n\t"
     "sleep" "\n\t"
@@ -114,12 +121,16 @@ void enterPowerDown()
     ::: "memory"
   );
 
+  // Disable sleep after waking
   SMCR &= ~(1 << SE);
 
+  // Re-enable ADC
   ADCSRA |= (1 << ADEN);
 
+  // Enable interrupts again
   sei();
 
+  // Check the keypad after waking
   sensorValue = analogRead(sensorPin);
 
   if (sensorValue >= 280 && sensorValue <= 820)
@@ -140,14 +151,18 @@ void setup()
 
   Serial.begin(9600);
 
+  // Start Timer2
   setupTimer();
+
+  // Start servo PWM
   setupServo();
 
   isLocked = true;
   current = lockerIdle;
 
-  digitalWrite(ledPin, LOW);
+  digitalWrit\e(ledPin, LOW);
 
+  // Start servo in locked position
   lockServo();
 
   setupWakeInterrupts();
@@ -172,8 +187,10 @@ void setup()
 // Main loop
 void loop()
 {
+  // Check servo current for blockage
   checkServoBlockage();
 
+  // Update timer
   updateTimer();
 
 
@@ -253,56 +270,56 @@ void loop()
     // Convert ADC reading to a key
     switch (sensorValue)
     {
-      case 280 ... 302:
+      case 280 ... 302: // #
         keyvalue = 11;
         break;
 
-      case 303 ... 322:
+      case 303 ... 322: // 0
         keyvalue = 0;
         break;
 
-      case 323 ... 368:
+      case 323 ... 368: // #
         keyvalue = 12;
         break;
 
-      case 369 ... 417:
+      case 369 ... 417: // 9
         keyvalue = 9;
         break;
 
-      case 418 ... 440:
+      case 418 ... 440: // 8
         keyvalue = 8;
         break;
 
-      case 441 ... 559:
+      case 441 ... 559: // 7
         keyvalue = 7;
         break;
 
-      case 560 ... 677:
+      case 560 ... 677: // 6
         keyvalue = 6;
         break;
 
-      case 678 ... 694:
+      case 678 ... 694: // 5
         keyvalue = 5;
         break;
 
-      case 695 ... 736:
+      case 695 ... 736: // 4
         keyvalue = 4;
         break;
 
-      case 737 ... 781:
+      case 737 ... 781: // 3
         keyvalue = 3;
         break;
 
-      case 782 ... 795:
+      case 782 ... 795: // 2
         keyvalue = 2;
         break;
 
-      case 796 ... 820:
+      case 796 ... 820: // 1
         keyvalue = 1;
         break;
 
       default:
-        keyvalue = 13;
+        keyvalue = 13; // No key
         break;
     }
 
@@ -310,6 +327,7 @@ void loop()
     // Key pressed
     if (keyvalue < 13)
     {
+      // Debounce key
       if (timerCount - lastKeyTime >= keyDelay)
       {
         lastKeyTime = timerCount;
@@ -450,7 +468,7 @@ void loop()
   {
     if (changingPassword)
     {
-      // Keep password change mode active.
+      // Keep password change mode active
       lastActTime = timerCount;
     }
     else
