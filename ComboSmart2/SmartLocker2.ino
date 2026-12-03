@@ -1,3 +1,4 @@
+
 int sensorPin = A0;
 int ledPin = 13;
 int lockPin = 2;
@@ -22,6 +23,7 @@ String enteredPass = "";
 
 bool passwordInitialized = false;
 bool isLocked = true;
+bool changingPassword = false;
 
 
 // Timer variables
@@ -31,7 +33,7 @@ unsigned long lastActTime = 0;
 unsigned long lastErrorTime = 0;
 unsigned long lastKeyTime = 0;
 
-const unsigned long inactTimeout = 10000; // 10 sec
+const unsigned long inactTimeout = 10000;
 const unsigned long keyDelay = 300;
 const unsigned long errorDelay = 2000;
 
@@ -61,7 +63,7 @@ ISR(PCINT1_vect)
 }
 
 
-// Wake when the lock button is pressed
+// Wake when lock button is pressed
 ISR(INT0_vect)
 {
   wakeFlag = true;
@@ -71,12 +73,10 @@ ISR(INT0_vect)
 // Set up wake-up interrupts
 void setupWakeInterrupts()
 {
-  // Enable pin-change interrupt for A0 (PCINT8)
   PCMSK1 |= (1 << PCINT8);
   PCIFR |= (1 << PCIF1);
   PCICR |= (1 << PCIE1);
 
-  // Configure D2 (INT0) to trigger on falling edge
   EICRA = (EICRA & ~((1 << ISC01) | (1 << ISC00))) |
           (1 << ISC01);
 
@@ -88,13 +88,11 @@ void setupWakeInterrupts()
 // Enter Power-down sleep
 void enterPowerDown()
 {
-  // Only sleep while locked and idle
   if (!isLocked || current != lockerIdle)
   {
     return;
   }
 
-  // Check whether a keypad key is already pressed
   sensorValue = analogRead(sensorPin);
 
   if (sensorValue >= 280 && sensorValue <= 820)
@@ -102,17 +100,13 @@ void enterPowerDown()
     return;
   }
 
-  // Disable ADC to reduce power
   ADCSRA &= ~(1 << ADEN);
 
-  // Clear pending interrupt flags
   PCIFR |= (1 << PCIF1);
   EIFR |= (1 << INTF0);
 
-  // Select Power-down mode and enable sleep
   SMCR = (1 << SM1) | (1 << SE);
 
-  // Enable interrupts and enter sleep
   __asm__ __volatile__(
     "sei" "\n\t"
     "sleep" "\n\t"
@@ -120,16 +114,12 @@ void enterPowerDown()
     ::: "memory"
   );
 
-  // Disable sleep after waking
   SMCR &= ~(1 << SE);
 
-  // Re-enable ADC
   ADCSRA |= (1 << ADEN);
 
-  // Enable interrupts again
   sei();
 
-  // Check the keypad after waking
   sensorValue = analogRead(sensorPin);
 
   if (sensorValue >= 280 && sensorValue <= 820)
@@ -142,15 +132,15 @@ void enterPowerDown()
 // Setup
 void setup()
 {
+  // Reset password if needed
+  // EEPROMWrite(EEPROM_MARKER_ADDRESS, 0);
+
   pinMode(ledPin, OUTPUT);
   pinMode(lockPin, INPUT_PULLUP);
 
   Serial.begin(9600);
 
-  // Start Timer2
   setupTimer();
-
-  // Start servo PWM
   setupServo();
 
   isLocked = true;
@@ -158,13 +148,11 @@ void setup()
 
   digitalWrite(ledPin, LOW);
 
-  // Start servo in locked position
   lockServo();
 
-  // Set up sleep wake-up interrupts
   setupWakeInterrupts();
 
-  // Load password from EEPROM
+  // Load saved password
   if (loadPassword())
   {
     Serial.println("Password loaded from EEPROM.");
@@ -184,18 +172,40 @@ void setup()
 // Main loop
 void loop()
 {
-  
-  // Check servo current for blockage
   checkServoBlockage();
 
-  // Update timer
   updateTimer();
 
 
-  // Lock button
-  if (digitalRead(lockPin) == LOW)
+  // Check lock button interrupt
+  if (wakeFlag)
   {
-    if (isLocked == false)
+    noInterrupts();
+    wakeFlag = false;
+    interrupts();
+
+    // Wake locked system
+    if (isLocked && current == lockerIdle)
+    {
+      enteredPass = "";
+      changingPassword = false;
+
+      lastActTime = timerCount;
+
+      current = enterPass;
+
+      if (passwordInitialized)
+      {
+        Serial.println("Entering password.");
+      }
+      else
+      {
+        Serial.println("Enter a new password.");
+      }
+    }
+
+    // Lock unlocked system
+    else if (!isLocked)
     {
       current = locked;
     }
@@ -210,12 +220,12 @@ void loop()
       enterPowerDown();
     }
 
-    // Check keypad after waking
     sensorValue = analogRead(sensorPin);
 
     if (sensorValue >= 280 && sensorValue <= 820)
     {
       enteredPass = "";
+      changingPassword = false;
 
       lastActTime = timerCount;
 
@@ -239,59 +249,60 @@ void loop()
     sensorValue = analogRead(sensorPin);
     keyvalue = 13;
 
+
     // Convert ADC reading to a key
     switch (sensorValue)
     {
       case 280 ... 302:
-        keyvalue = 11;  // #
+        keyvalue = 11;
         break;
 
       case 303 ... 322:
-        keyvalue = 0;   // 0
+        keyvalue = 0;
         break;
 
       case 323 ... 368:
-        keyvalue = 12;  // *
+        keyvalue = 12;
         break;
 
       case 369 ... 417:
-        keyvalue = 9;   // 9
+        keyvalue = 9;
         break;
 
       case 418 ... 440:
-        keyvalue = 8;   // 8
+        keyvalue = 8;
         break;
 
       case 441 ... 559:
-        keyvalue = 7;   // 7
+        keyvalue = 7;
         break;
 
       case 560 ... 677:
-        keyvalue = 6;   // 6
+        keyvalue = 6;
         break;
 
       case 678 ... 694:
-        keyvalue = 5;   // 5
+        keyvalue = 5;
         break;
 
       case 695 ... 736:
-        keyvalue = 4;   // 4
+        keyvalue = 4;
         break;
 
       case 737 ... 781:
-        keyvalue = 3;   // 3
+        keyvalue = 3;
         break;
 
       case 782 ... 795:
-        keyvalue = 2;   // 2
+        keyvalue = 2;
         break;
 
       case 796 ... 820:
-        keyvalue = 1;   // 1
+        keyvalue = 1;
         break;
 
       default:
-        keyvalue = 13;  // No key
+        keyvalue = 13;
         break;
     }
 
@@ -299,7 +310,6 @@ void loop()
     // Key pressed
     if (keyvalue < 13)
     {
-      // Debounce key
       if (timerCount - lastKeyTime >= keyDelay)
       {
         lastKeyTime = timerCount;
@@ -325,7 +335,7 @@ void loop()
         // Enter key
         if (lastKey == '#')
         {
-          // First password setup
+          // Initial password setup
           if (passwordInitialized == false)
           {
             if (enteredPass.length() > 0)
@@ -342,7 +352,29 @@ void loop()
             }
           }
 
-          // Normal password check
+          // Save changed password
+          else if (changingPassword)
+          {
+            if (enteredPass.length() > 0)
+            {
+              savePassword();
+
+              Serial.println("Password changed successfully.");
+
+              changingPassword = false;
+              enteredPass = "";
+
+              lastActTime = timerCount;
+
+              Serial.println("Locker remains unlocked.");
+            }
+            else
+            {
+              Serial.println("Password cannot be empty.");
+            }
+          }
+
+          // Normal password verification
           else
           {
             current = checkPass;
@@ -350,12 +382,25 @@ void loop()
         }
 
 
-        // Clear password
+        // Clear password / change password
         else if (lastKey == '*')
         {
           enteredPass = "";
 
-          Serial.println("Password cleared.");
+          // Password change only while unlocked
+          if (!isLocked && passwordInitialized)
+          {
+            changingPassword = true;
+
+            Serial.println();
+            Serial.println("===== CHANGE PASSWORD =====");
+            Serial.println("Enter your new password.");
+            Serial.println("Press # to save.");
+          }
+          else
+          {
+            Serial.println("Password cleared.");
+          }
         }
 
 
@@ -390,6 +435,7 @@ void loop()
       Serial.println("Inactivity timeout.");
 
       enteredPass = "";
+      changingPassword = false;
 
       current = lockerIdle;
     }
@@ -423,13 +469,15 @@ void loop()
 
     digitalWrite(ledPin, HIGH);
 
-    // Restart Timer1 PWM and move servo to unlocked position
     setupServo();
     unlockServo();
 
     Serial.println("SYSTEM UNLOCKED");
+    Serial.println("Press * to change password.");
 
     enteredPass = "";
+
+    changingPassword = false;
 
     lastActTime = timerCount;
 
@@ -444,11 +492,11 @@ void loop()
 
     digitalWrite(ledPin, LOW);
 
-    // Restart Timer1 PWM and move servo to locked position
     setupServo();
     lockServo();
 
     enteredPass = "";
+    changingPassword = false;
 
     Serial.println("SYSTEM LOCKED");
 
@@ -463,7 +511,6 @@ void loop()
 
     digitalWrite(ledPin, LOW);
 
-    // Restart Timer1 PWM and keep servo locked
     setupServo();
     lockServo();
 
