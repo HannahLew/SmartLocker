@@ -1,5 +1,8 @@
 #include <stdint.h>
 
+#define HASH_LENGTH 32
+
+
 // Timer2 setup
 void setupTimer()
 {
@@ -49,6 +52,7 @@ byte EEPROMRead(int address)
   EECR |= (1 << EERE);
   return EEDR;
 }
+
 
 
 // SHA-256 constants
@@ -160,8 +164,8 @@ void sha256(const byte *data, byte length, byte output[32])
 const int SALT_ADDRESS = 1;
 const int HASH_ADDRESS = 17;
 const byte SALT_LENGTH = 16;
-const byte HASH_LENGTH = 32;
-const uint16_t HASH_ROUNDS = 1000;
+// const byte HASH_LENGTH = 32;
+const uint16_t HASH_ROUNDS = 100;
 
 byte passwordSalt[SALT_LENGTH];
 byte savedHash[HASH_LENGTH];
@@ -232,37 +236,141 @@ void hashPassword(const String &password, byte output[HASH_LENGTH])
 }
 
 
-// Save the salted password hash to EEPROM
-void savePassword()
+
+// Print a byte array in hexadecimal
+void printHex(const char *label, const byte data[], byte length)
 {
-  if (enteredPass.length() == 0 || enteredPass.length() > MAX_PASSWORD_LENGTH)
+  Serial.println(label);
+
+  for (byte i = 0; i < length; i++)
   {
-    return;
+    if (data[i] < 0x10)
+    {
+      Serial.print("0");
+    }
+
+    Serial.print(data[i], HEX);
+    Serial.print(" ");
+
+    if ((i + 1) % 8 == 0)
+    {
+      Serial.println();
+    }
   }
 
-  // Invalidate the old record until the new one is completely written.
+  Serial.println();
+}
+
+
+
+// Save the salted password hash to EEPROM
+bool savePassword()
+{
+  if (enteredPass.length() == 0 ||
+      enteredPass.length() > MAX_PASSWORD_LENGTH)
+  {
+    return false;
+  }
+
+  Serial.println("\n===== PASSWORD CREATION =====");
+
+  // Invalidate old EEPROM record during writing
   EEPROMWrite(EEPROM_MARKER_ADDRESS, 0);
 
+  // Generate new salt and hash
   generateSalt();
   hashPassword(enteredPass, savedHash);
 
+  // Display generated values
+  printHex("GENERATED SALT:", passwordSalt, SALT_LENGTH);
+  printHex("GENERATED HASH:", savedHash, HASH_LENGTH);
+
+  // Save new salt
   for (byte i = 0; i < SALT_LENGTH; i++)
   {
     EEPROMWrite(SALT_ADDRESS + i, passwordSalt[i]);
   }
 
+  // Save new hash
   for (byte i = 0; i < HASH_LENGTH; i++)
   {
     EEPROMWrite(HASH_ADDRESS + i, savedHash[i]);
   }
 
-  // Write marker last so incomplete data is not accepted.
-  EEPROMWrite(EEPROM_MARKER_ADDRESS, EEPROM_MARKER);
-  passwordInitialized = true;
+  // Read values back from EEPROM
+  byte readSalt[SALT_LENGTH];
+  byte readHash[HASH_LENGTH];
+
+  for (byte i = 0; i < SALT_LENGTH; i++)
+  {
+    readSalt[i] = EEPROMRead(SALT_ADDRESS + i);
+  }
+
+  for (byte i = 0; i < HASH_LENGTH; i++)
+  {
+    readHash[i] = EEPROMRead(HASH_ADDRESS + i);
+  }
+
+  // Display EEPROM values
+  Serial.println("\n----- EEPROM VALUES -----");
+
+  printHex("SAVED SALT:", readSalt, SALT_LENGTH);
+  printHex("SAVED HASH:", readHash, HASH_LENGTH);
+
+  // Verify EEPROM contents
+  bool match = true;
+
+  for (byte i = 0; i < SALT_LENGTH; i++)
+  {
+    if (passwordSalt[i] != readSalt[i])
+    {
+      match = false;
+    }
+  }
+
+  for (byte i = 0; i < HASH_LENGTH; i++)
+  {
+    if (savedHash[i] != readHash[i])
+    {
+      match = false;
+    }
+  }
+
+  // Only accept the new password if EEPROM matches
+  if (match)
+  {
+    // Write marker last
+    EEPROMWrite(EEPROM_MARKER_ADDRESS, EEPROM_MARKER);
+
+    // Update RAM with verified EEPROM values
+    for (byte i = 0; i < SALT_LENGTH; i++)
+    {
+      passwordSalt[i] = readSalt[i];
+    }
+
+    for (byte i = 0; i < HASH_LENGTH; i++)
+    {
+      savedHash[i] = readHash[i];
+    }
+
+    passwordInitialized = true;
+
+    Serial.println("EEPROM STORAGE: SUCCESS");
+    Serial.println("===========================\n");
+
+    return true;
+  }
+  else
+  {
+    Serial.println("EEPROM STORAGE: FAILED");
+    Serial.println("===========================\n");
+
+    return false;
+  }
 }
 
 
-// Load the salt and hash from EEPROM. The original password is never loaded.
+// Load the salt and hash from EEPROM.
 bool loadPassword()
 {
   if (EEPROMRead(EEPROM_MARKER_ADDRESS) != EEPROM_MARKER)
@@ -280,9 +388,19 @@ bool loadPassword()
     savedHash[i] = EEPROMRead(HASH_ADDRESS + i);
   }
 
+  Serial.println("\n===== EEPROM PASSWORD LOADED =====");
+
+  printHex("LOADED SALT:", passwordSalt, SALT_LENGTH);
+  printHex("LOADED HASH:", savedHash, HASH_LENGTH);
+
   passwordInitialized = true;
+
+  Serial.println("==================================\n");
+
   return true;
 }
+
+
 
 
 // Verify an entered password by hashing it and comparing the result.
@@ -293,11 +411,33 @@ bool verifyPassword(const String &password)
 
   hashPassword(password, enteredHash);
 
+  Serial.println("\n===== PASSWORD VERIFICATION =====");
+
+  printHex("SALT FROM EEPROM:", passwordSalt, SALT_LENGTH);
+
+  printHex("NEWLY CALCULATED HASH:",
+           enteredHash, HASH_LENGTH);
+
+  printHex("STORED HASH:", savedHash, HASH_LENGTH);
+
   // Compare every byte rather than stopping at the first mismatch.
   for (byte i = 0; i < HASH_LENGTH; i++)
   {
     difference |= enteredHash[i] ^ savedHash[i];
   }
+
+  if (difference == 0)
+  {
+    Serial.println("HASH COMPARISON: MATCH");
+    Serial.println("ACCESS GRANTED");
+  }
+  else
+  {
+    Serial.println("HASH COMPARISON: NO MATCH");
+    Serial.println("ACCESS DENIED");
+  }
+
+  Serial.println("=================================\n");
 
   return difference == 0;
 }

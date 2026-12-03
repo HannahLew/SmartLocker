@@ -204,8 +204,8 @@ void loop()
       }
     }
 
-    // Lock unlocked system
-    else if (!isLocked)
+    // Lock unlocked system only if not changing password
+    else if (!isLocked && !changingPassword)
     {
       current = locked;
     }
@@ -336,15 +336,19 @@ void loop()
         if (lastKey == '#')
         {
           // Initial password setup
-          if (passwordInitialized == false)
+          if (!passwordInitialized)
           {
             if (enteredPass.length() > 0)
             {
-              savePassword();
-
-              Serial.println("Password saved to EEPROM.");
-
-              current = unlocked;
+              if (savePassword())
+              {
+                Serial.println("Password saved to EEPROM.");
+                current = unlocked;
+              }
+              else
+              {
+                Serial.println("Password save failed.");
+              }
             }
             else
             {
@@ -357,16 +361,23 @@ void loop()
           {
             if (enteredPass.length() > 0)
             {
-              savePassword();
+              Serial.println("Saving new password...");
 
-              Serial.println("Password changed successfully.");
+              if (savePassword())
+              {
+                Serial.println("Password changed successfully.");
 
-              changingPassword = false;
-              enteredPass = "";
+                changingPassword = false;
+                enteredPass = "";
 
-              lastActTime = timerCount;
+                lastActTime = timerCount;
 
-              Serial.println("Locker remains unlocked.");
+                Serial.println("Locker remains unlocked.");
+              }
+              else
+              {
+                Serial.println("Password change failed.");
+              }
             }
             else
             {
@@ -387,10 +398,12 @@ void loop()
         {
           enteredPass = "";
 
-          // Password change only while unlocked
           if (!isLocked && passwordInitialized)
           {
             changingPassword = true;
+            enteredPass = "";
+
+            lastActTime = timerCount;
 
             Serial.println();
             Serial.println("===== CHANGE PASSWORD =====");
@@ -427,23 +440,31 @@ void loop()
         }
       }
     }
+  }
 
 
-    // Inactivity timeout
-    if (timerCount - lastActTime >= inactTimeout)
+  
+  // Inactivity timeout
+  if (current == enterPass &&
+      timerCount - lastActTime >= inactTimeout)
+  {
+    if (changingPassword)
+    {
+      // Keep password change mode active.
+      lastActTime = timerCount;
+    }
+    else
     {
       Serial.println("Inactivity timeout.");
 
       enteredPass = "";
-      changingPassword = false;
-
       current = lockerIdle;
     }
   }
 
 
   // Check password
-  else if (current == checkPass)
+  if (current == checkPass)
   {
     Serial.println("Checking password.");
 
@@ -456,7 +477,6 @@ void loop()
       Serial.println("ACCESS DENIED");
 
       lastErrorTime = timerCount;
-
       current = accessDenied;
     }
   }
@@ -476,11 +496,9 @@ void loop()
     Serial.println("Press * to change password.");
 
     enteredPass = "";
-
     changingPassword = false;
 
     lastActTime = timerCount;
-
     current = enterPass;
   }
 
@@ -521,7 +539,6 @@ void loop()
       Serial.println("Try again.");
 
       lastActTime = timerCount;
-
       current = enterPass;
     }
   }
